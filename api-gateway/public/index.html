@@ -1,0 +1,54 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>มาตรวัด API</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f7f7;--fg:#12343b;--line:#b9cdd0;--card:#fff;--on:#00796b;--warn:#b3541e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0e2227;--fg:#e4f0f0;--line:#345257;--card:#152e34;--on:#4fd1bd;--warn:#f0a070}}
+body{font:16px/1.6 "IBM Plex Sans Thai",sans-serif;background:var(--bg);color:var(--fg);max-width:52rem;margin:auto;padding:1.5rem}
+input,select,button{font:inherit;padding:.4rem .7rem;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--fg)}
+button{cursor:pointer}div.bar{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0}
+li{list-style:none;background:var(--card);border-bottom:1px solid var(--line);padding:1rem}ul{padding:0}
+meter{width:100%;height:1.4rem}code{word-break:break-all;font-size:1.1rem}#msg{color:var(--warn);font-weight:600}
+#keybox{border:2px solid var(--on);padding:1rem}
+</style>
+<h1>มาตรวัดการใช้ API</h1>
+<div class="bar"><input id="token" type="password" placeholder="รหัสผู้ดูแล" aria-label="รหัสผู้ดูแล"><button id="login">เข้าใช้งาน</button></div>
+<p id="msg" role="status"></p>
+<div id="keybox" hidden>คัดลอกคีย์นี้ตอนนี้ ระบบจะไม่แสดงอีก<br><code id="key"></code></div>
+<main id="app" hidden>
+<div class="bar"><input id="name" placeholder="ชื่อลูกค้า" aria-label="ชื่อลูกค้า"><select id="plan" aria-label="แพ็กเกจ"><option>free</option><option>pro</option><option>business</option></select><button id="add">เพิ่มลูกค้า</button></div>
+<ul id="list"></ul>
+<div class="bar"><input id="month" type="month" aria-label="เดือน"><button id="csv">ดาวน์โหลดใบสรุปค่าบริการ</button></div>
+<p>ให้ลูกค้าเรียก <code id="base"></code> พร้อม header <code>X-API-Key</code></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function api(path,method='GET',data){
+  const r=await fetch(path,{method,headers:{Authorization:'Bearer '+$('token').value},body:data&&JSON.stringify(data)});
+  if(!r.ok)throw new Error((await r.json()).error);
+  return r.headers.get('content-type').startsWith('text/csv')?r.blob():r.json();
+}
+const run=fn=>async()=>{$('msg').textContent='';try{await fn()}catch(e){$('msg').textContent=e.message}};
+function showKey(k){$('key').textContent=k;$('keybox').hidden=false}
+function el(tag,text){const e=document.createElement(tag);e.textContent=text||'';return e}
+async function load(){
+  const rows=await api('/admin/tenants');$('app').hidden=false;
+  $('list').replaceChildren(...rows.map(t=>{
+    const li=el('li'),m=el('meter'),bar=el('div');bar.className='bar';
+    m.max=t.monthly;m.high=t.monthly*.8;m.value=t.used;
+    const btn=(label,ask,fn)=>{const b=el('button',label);let armed=false;
+      b.onclick=run(async()=>{if(!armed){armed=true;b.textContent=ask;setTimeout(()=>{armed=false;b.textContent=label},4000);return}await fn();await load()});bar.append(b)};
+    btn('เปลี่ยนคีย์','กดอีกครั้งเพื่อเปลี่ยน',async()=>showKey((await api(`/admin/tenants/${t.id}/rotate`,'POST')).key));
+    btn('ยกเลิกทุกคีย์','กดอีกครั้งเพื่อยกเลิก',()=>api(`/admin/tenants/${t.id}/revoke`,'POST'));
+    btn('ปิดบัญชี','กดอีกครั้งเพื่อปิด',()=>api(`/admin/tenants/${t.id}`,'DELETE'));
+    li.append(el('strong',`${t.name} (${t.plan})`),m,el('div',`ใช้ไป ${t.used.toLocaleString()} จาก ${t.monthly.toLocaleString()} ครั้ง, ถูกปฏิเสธ ${t.rejected}, จำกัด ${t.perMin} ครั้ง/นาที`),bar);
+    return li;
+  }));
+  if(!rows.length)$('list').append(el('li','ยังไม่มีลูกค้า เพิ่มรายแรกด้านบน'));
+}
+$('month').value=new Date().toISOString().slice(0,7);
+$('login').onclick=run(load);
+$('add').onclick=run(async()=>{showKey((await api('/admin/tenants','POST',{name:$('name').value.trim(),plan:$('plan').value})).key);$('name').value='';await load()});
+$('csv').onclick=run(async()=>{const a=el('a');a.href=URL.createObjectURL(await api('/admin/billing.csv?month='+$('month').value));a.download=`billing-${$('month').value}.csv`;a.click()});
+$('base').textContent=location.origin+'/v1/';
+</script></html>
